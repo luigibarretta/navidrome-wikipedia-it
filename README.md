@@ -11,9 +11,12 @@ matching pages by name. This plugin never picks a page by name alone:
 
 | Call | How the page is found |
 |---|---|
-| `GetArtistMBID` | Artist without MusicBrainz tag: MusicBrainz search, exact (normalised) name with score 100; namesakes only when exactly one has a Wikidata item |
-| `GetArtistBiography`, `GetArtistURL` | Wikidata item with `P434` = artist MBID (exactly one), then its `itwiki`/`enwiki` sitelink |
-| `GetAlbumInfo` | Release MBID: Wikidata `P5813`, else its MusicBrainz release group and `P436`. Without MBID: MusicBrainz release-group search on title (edition suffixes such as "(Remastered)" stripped) **and** album artist, then a single Wikidata item |
+| `GetArtistBiography`, `GetArtistURL` | Artist MBID: the only Wikidata item with `P434` = MBID. Without MBID (no MusicBrainz tag in the files): the only Wikidata item that carries `P434` and has the artist name as its it/en/mul label |
+| `GetAlbumInfo` | Release MBID: Wikidata `P5813`, else its MusicBrainz release group and `P436`. Without MBID: the only Wikidata item with `P436`, the album title as label (edition brackets such as "(Remastered)" stripped, "(Live)" kept) and a `P175` performer labelled as the album artist |
+
+The page is the item's `itwiki` sitelink, else `enwiki`. A search whose hits
+fill a whole page counts as ambiguous. A name-derived MBID never leaves the
+plugin (no `GetArtistMBID`), so a wrong match cannot reach other agents.
 
 Anything ambiguous is a miss, and the next agent in `ND_AGENTS` answers: a
 wrong biography is worse than none. Text is the page introduction, HTML-escaped,
@@ -36,15 +39,19 @@ ND_AGENTS=wikipedia-it,apple-music,deezer,listenbrainz
 ## Network
 
 Only `www.wikidata.org`, `*.wikipedia.org` and `musicbrainz.org`, with a
-descriptive User-Agent. MusicBrainz allows one request per second: a 429/503
-answer is returned to Navidrome as `agent(retry_later:600)`, which parks the
-agent instead of caching an empty result.
+User-Agent that names this repository as contact (Wikimedia allows 10
+requests per minute without a contact, 200 with one). A Wikimedia 429/503 is
+returned to Navidrome as `agent(retry_later:600)`, which parks the agent
+instead of caching an empty result; a MusicBrainz 503 is a plain error, so
+the next agent answers. Each request times out at 2.5 s, each call stops
+after 8 s, inside Navidrome's 15 s refresh.
 
 ## Build and test
 
 ```
 ./build.sh                 # TinyGo in Docker, writes dist/wikipedia-it.ndp
 docker run --rm -v "$PWD:/src" -w /src golang:1.25 go test ./
+docker run --rm -v "$PWD:/src" -w /src golang:1.25 go test -tags live -run Live -v ./   # real requests
 ```
 
 The plugin ID is the file name, so the package must stay `wikipedia-it.ndp`.

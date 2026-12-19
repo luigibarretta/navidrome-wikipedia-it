@@ -14,8 +14,9 @@ import (
 	"github.com/navidrome/navidrome/plugins/pdk/go/pdk"
 )
 
-// Wikimedia asks automated clients for a descriptive User-Agent.
-const userAgent = "navidrome-wikipedia-it/0.1 (self-hosted Navidrome metadata plugin)"
+// Wikimedia and MusicBrainz ask automated clients for a User-Agent with a
+// contact; without one Wikimedia allows only 10 requests per minute.
+const userAgent = "navidrome-wikipedia-it-bot/0.1 (https://github.com/luigibarretta/navidrome-wikipedia-it)"
 
 // budget keeps one call well inside Navidrome's 15 s refresh timeout, which
 // also covers the agents after this one.
