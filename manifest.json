@@ -1,7 +1,7 @@
 {
   "name": "Wikipedia (italiano)",
   "author": "Luigi Barretta",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Artist biographies and album descriptions from Wikipedia, Italian first, matched by MusicBrainz ID through Wikidata, or by an exact and unique Wikidata label confirmed by a second fact",
   "website": "https://www.wikidata.org/wiki/Property:P434",
   "config": {

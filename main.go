@@ -19,7 +19,7 @@ import (
 
 // Wikimedia and MusicBrainz ask automated clients for a User-Agent with a
 // contact; without one Wikimedia allows only 10 requests per minute.
-const userAgent = "navidrome-wikipedia-it-bot/0.3 (https://github.com/luigibarretta/navidrome-wikipedia-it)"
+const userAgent = "navidrome-wikipedia-it-bot/0.3.1 (https://github.com/luigibarretta/navidrome-wikipedia-it)"
 
 // budget bounds one call. Navidrome gives the whole artist refresh 15 s, two
 // calls at a time (biography and URL each run their own lookup, then
@@ -154,19 +154,24 @@ func (*plugin) GetArtistURL(in metadata.ArtistRequest) (*metadata.ArtistURLRespo
 func (*plugin) GetArtistBiography(in metadata.ArtistRequest) (*metadata.ArtistBiographyResponse, error) {
 	c := artistClient(in.ID)
 	a, err := c.ArtistArticle(in.MBID, in.Name)
-	if err != nil {
-		return nil, err
+	bio := ""
+	if err == nil {
+		bio = Format(a)
 	}
-	bio := Format(a)
 	if bio == "" {
-		// No page for the whole name: a collaboration of library artists
-		// gets a true line rather than another act's biography.
-		if bio, err = CollabBiography(in.Name, c.Languages, libraryArtist); err != nil {
-			return nil, err
+		// No page for the whole name (or Wikimedia unavailable): a
+		// collaboration of library artists gets a true line rather than
+		// another act's biography from the next agent.
+		collab, cerr := CollabBiography(in.Name, c.Languages, libraryArtist)
+		if cerr == nil && collab != "" {
+			return &metadata.ArtistBiographyResponse{Biography: collab}, nil
+		}
+		if err == nil {
+			err = cerr
 		}
 	}
-	if bio == "" {
-		return nil, nil
+	if err != nil || bio == "" {
+		return nil, err
 	}
 	return &metadata.ArtistBiographyResponse{Biography: bio}, nil
 }

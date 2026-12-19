@@ -15,14 +15,26 @@ import (
 // Real bands named like a pair ("Earth, Wind & Fire", "Mumford & Sons")
 // have no part that is a library artist, so they are left alone.
 
-var collabSeparators = regexp.MustCompile(`(?i)\s*,\s*|\s+(?:&|and|e|with|con|feat\.?|ft\.?|featuring|x|vs\.?)\s+`)
+var collabSeparators = regexp.MustCompile(`(?i)\s*[,;]\s*(?:(?:&|and)\s+)?|\s+(?:&|\+|/|and|e|y|et|und|meets|pres\.|presents|(?:duet\s+)?with|con|feat\.?|ft\.?|featuring|x|vs\.?)\s+`)
+
+// The joining words that mean the same in a credit: "Paola & Chiara",
+// "Paola and Chiara" and "Paola e Chiara" name the same duo.
+var collabJoiners = regexp.MustCompile(`\s+(?:&|and|e|y|et|und|\+)\s+`)
+
+// creditKey normalises a name for comparing credits.
+func creditKey(name string) string {
+	return collabJoiners.ReplaceAllString(normalize(name), " & ")
+}
+
+// Brackets around a credit, "Pet Shop Boys (Duet with Kylie Minogue)".
+var collabBrackets = strings.NewReplacer("(", " ", ")", " ", "[", " ", "]", " ")
 
 // collabParts splits a name on collaboration separators; fewer than two
 // non-empty parts mean it is not a collaboration name.
 func collabParts(name string) []string {
 	var out []string
-	for _, p := range collabSeparators.Split(strings.TrimSpace(name), -1) {
-		if p = strings.Trim(strings.TrimSpace(p), "."); p != "" {
+	for _, p := range collabSeparators.Split(strings.TrimSpace(collabBrackets.Replace(name)), -1) {
+		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
 		}
 	}

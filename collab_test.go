@@ -83,3 +83,14 @@ func TestJoinedCreditWithFirstArtistMBIDIsNotThatArtist(t *testing.T) {
 		t.Fatalf("alias not accepted: %+v, %v", a, err)
 	}
 }
+
+func TestCreditKeyJoinersAreEquivalent(t *testing.T) {
+	for _, pair := range [][2]string{{"Paola & Chiara", "Paola e Chiara"}, {"Simon and Garfunkel", "Simon & Garfunkel"}, {"Al Bano & Romina Power", "Al Bano e Romina Power"}} {
+		if creditKey(pair[0]) != creditKey(pair[1]) {
+			t.Errorf("%q != %q", pair[0], pair[1])
+		}
+	}
+	if creditKey("Nas & Blxst") == creditKey("Nas") {
+		t.Error("collaboration equals member")
+	}
+}

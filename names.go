@@ -159,14 +159,14 @@ func (c Client) itemNamed(qid, name string) (bool, error) {
 	if err := c.getJSON(wikidataAPI+"?"+q.Encode(), &res); err != nil {
 		return false, err
 	}
-	want := normalize(name)
+	want := creditKey(name)
 	for _, lang := range labelLanguages {
 		e := res.Entities[qid]
-		if l, ok := e.Labels[lang]; ok && normalize(l.Value) == want {
+		if l, ok := e.Labels[lang]; ok && creditKey(l.Value) == want {
 			return true, nil
 		}
 		for _, a := range e.Aliases[lang] {
-			if normalize(a.Value) == want {
+			if creditKey(a.Value) == want {
 				return true, nil
 			}
 		}

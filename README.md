@@ -42,11 +42,12 @@ ND_AGENTS=wikipedia-it,apple-music,deezer,listenbrainz
 Joined credits such as "Elton John & Dua Lipa" are separate artists in
 Navidrome, and the next agents may give them another act's biography (Apple
 Music gave "Little Simz, Little Dragon" the Gorillaz one). When a name splits
-on `,` `&` `and` `e` `with` `con` `feat.` `ft.` `x` `vs.` and Wikipedia has
-no page for the whole name, a name with at least one part that is a library
+on `,` `;` `&` `+` `/` `and` `e` `y` `et` `und` `with` `duet with` `con`
+`feat.` `ft.` `x` `vs.` `meets` `pres.` (also inside brackets) and Wikipedia has
+no page for the whole name, or Wikimedia is unavailable, a name with at least one part that is a library
 artist gets "Collaborazione tra A e B" instead. Such names also often carry
 the first artist's MBID: the MBID counts only if the Wikidata item bears the
-whole name as label or alias, so "Nas & Blxst" never gets the Nas page while
+whole name as label or alias (`&`, `and`, `e`, `+` count as the same word), so "Nas & Blxst" never gets the Nas page while
 "Earth, Wind & Fire" keeps its own.
 
 ## Permissions
