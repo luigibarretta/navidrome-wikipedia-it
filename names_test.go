@@ -206,3 +206,34 @@ func TestArtistArticleByNameWhenNoMBID(t *testing.T) {
 		t.Fatalf("got %+v, %v", a, err)
 	}
 }
+
+func TestAlbumByNameDropsTheSameNamedSingle(t *testing.T) {
+	f := &fake{t: t, rules: []rule{
+		{"list=search", 200, search("Q187507", "Q124360233")},
+		{"ids=Q187507%7CQ124360233", 200, labelsBody(map[string]map[string]string{
+			"Q187507": {"en": "Master of Puppets"}, "Q124360233": {"en": "Master of Puppets"}})},
+		{"property=P175", 200, itemClaims("P175", "Q15920")},
+		{"ids=Q15920&", 200, labelsBody(map[string]map[string]string{"Q15920": {"mul": "Metallica"}})},
+		{"entity=Q187507&format=json&property=P31", 200, itemClaims("P31", "Q482994")},
+		{"entity=Q124360233&format=json&property=P31", 200, itemClaims("P31", "Q134556")},
+		{"ids=Q187507&", 200, links("Q187507", map[string]string{"itwiki": "Master of Puppets"})},
+		{"it.wikipedia.org", 200, extract("Master of Puppets è il terzo album dei Metallica.")},
+	}}
+	a, err := Client{Get: f.get, Languages: []string{"it"}}.AlbumArticle("", "Master Of Puppets", "Metallica")
+	if err != nil || a == nil || a.Title != "Master of Puppets" {
+		t.Fatalf("got %+v, %v", a, err)
+	}
+}
+
+func TestAlbumByNameTwoAlbumsAfterDroppingSinglesIsAMiss(t *testing.T) {
+	f := &fake{t: t, rules: []rule{
+		{"list=search", 200, search("Q2", "Q3")},
+		{"ids=Q2%7CQ3", 200, labelsBody(map[string]map[string]string{"Q2": {"en": "Live"}, "Q3": {"en": "Live"}})},
+		{"property=P175", 200, itemClaims("P175", "Q15920")},
+		{"ids=Q15920", 200, labelsBody(map[string]map[string]string{"Q15920": {"en": "Metallica"}})},
+		{"property=P31", 200, itemClaims("P31", "Q482994")},
+	}}
+	if a, err := (Client{Get: f.get, Languages: []string{"it"}}).AlbumArticle("", "Live", "Metallica"); a != nil || err != nil {
+		t.Fatalf("got %+v, %v", a, err)
+	}
+}

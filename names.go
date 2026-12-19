@@ -242,10 +242,40 @@ func (c Client) albumItemByName(title, artist string) (string, error) {
 			matches = append(matches, album)
 		}
 	}
+	if len(matches) > 1 {
+		// A single often shares the album's title and performer: Navidrome
+		// albums are never singles or songs, so drop those and retry.
+		if matches, err = c.notSingles(matches); err != nil {
+			return "", err
+		}
+	}
 	if len(matches) != 1 {
 		return "", nil
 	}
 	return matches[0], nil
+}
+
+// Wikidata classes (P31) of items that are not albums.
+var singleClasses = []string{"Q134556", "Q7366", "Q105543609"} // single, song, musical work/composition
+
+func (c Client) notSingles(qids []string) ([]string, error) {
+	var out []string
+	for _, id := range qids {
+		classes, err := c.claimValues(id, "P31")
+		if err != nil {
+			return nil, err
+		}
+		single := false
+		for _, cl := range classes {
+			if contains(singleClasses, cl) {
+				single = true
+			}
+		}
+		if !single {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 func contains(list []string, s string) bool {
