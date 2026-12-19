@@ -1,0 +1,25 @@
+{
+  "name": "Wikipedia (italiano)",
+  "author": "Luigi Barretta",
+  "version": "0.1.0",
+  "description": "Artist biographies and album descriptions from Wikipedia, Italian first, matched only by MusicBrainz ID through Wikidata",
+  "website": "https://www.wikidata.org/wiki/Property:P434",
+  "config": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "languages": {
+          "type": "string",
+          "title": "Wikipedia languages, in order",
+          "default": "it,en"
+        }
+      }
+    }
+  },
+  "permissions": {
+    "http": {
+      "reason": "Resolve MusicBrainz IDs on Wikidata and MusicBrainz, then read the Wikipedia introduction",
+      "requiredHosts": ["www.wikidata.org", "*.wikipedia.org", "musicbrainz.org"]
+    }
+  }
+}
