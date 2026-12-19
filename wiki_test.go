@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -63,7 +64,7 @@ func TestArtistPrefersItalian(t *testing.T) {
 		{"wbgetentities", 200, links("Q1299", map[string]string{"itwiki": "The Beatles", "enwiki": "The Beatles"})},
 		{"it.wikipedia.org", 200, extract("I Beatles sono stati un gruppo musicale britannico.")},
 	}}
-	a, err := Client{Get: f.get, Languages: []string{"it", "en"}}.ArtistArticle(beatles)
+	a, err := Client{Get: f.get, Languages: []string{"it", "en"}}.ArtistArticle(beatles, "")
 	if err != nil || a == nil || a.Lang != "it" || a.URL != "https://it.wikipedia.org/wiki/The_Beatles" {
 		t.Fatalf("got %+v, %v", a, err)
 	}
@@ -81,7 +82,7 @@ func TestArtistFallsBackToEnglishWhenItalianMissingOrEmpty(t *testing.T) {
 				{"it.wikipedia.org", 200, extract("")},
 				{"en.wikipedia.org", 200, extract("Band is a band.")},
 			}}
-			a, err := Client{Get: f.get, Languages: []string{"it", "en"}}.ArtistArticle(beatles)
+			a, err := Client{Get: f.get, Languages: []string{"it", "en"}}.ArtistArticle(beatles, "")
 			if err != nil || a == nil || a.Lang != "en" {
 				t.Fatalf("got %+v, %v", a, err)
 			}
@@ -93,7 +94,7 @@ func TestAmbiguousOrMissingItemReturnsNothing(t *testing.T) {
 	for name, body := range map[string]string{"none": search(), "two": search("Q1", "Q2"), "not a qid": search("Lexeme:L1")} {
 		t.Run(name, func(t *testing.T) {
 			f := &fake{t: t, rules: []rule{{"haswbstatement", 200, body}}}
-			a, err := Client{Get: f.get, Languages: []string{"it"}}.ArtistArticle(beatles)
+			a, err := Client{Get: f.get, Languages: []string{"it"}}.ArtistArticle(beatles, "")
 			if err != nil || a != nil || len(f.calls) != 1 {
 				t.Fatalf("got %+v, %v after %d calls", a, err, len(f.calls))
 			}
@@ -104,7 +105,7 @@ func TestAmbiguousOrMissingItemReturnsNothing(t *testing.T) {
 func TestInvalidOrVariousArtistsMBIDMakesNoRequest(t *testing.T) {
 	for _, id := range []string{"", "x", "Q1 OR haswbstatement:P31=Q5", variousArtistsMBID} {
 		f := &fake{t: t}
-		if a, err := (Client{Get: f.get, Languages: []string{"it"}}).ArtistArticle(id); a != nil || err != nil || len(f.calls) != 0 {
+		if a, err := (Client{Get: f.get, Languages: []string{"it"}}).ArtistArticle(id, ""); a != nil || err != nil || len(f.calls) != 0 {
 			t.Fatalf("%q: got %+v, %v, %d calls", id, a, err, len(f.calls))
 		}
 	}
@@ -113,7 +114,7 @@ func TestInvalidOrVariousArtistsMBIDMakesNoRequest(t *testing.T) {
 func TestThrottlingAsksNavidromeToRetryLater(t *testing.T) {
 	for _, status := range []int{429, 503} {
 		f := &fake{t: t, rules: []rule{{"haswbstatement", status, ""}}}
-		_, err := Client{Get: f.get, Languages: []string{"it"}}.ArtistArticle(beatles)
+		_, err := Client{Get: f.get, Languages: []string{"it"}}.ArtistArticle(beatles, "")
 		if !errors.Is(err, errRetryLater) || !strings.Contains(err.Error(), "agent(retry_later:") {
 			t.Fatalf("status %d: %v", status, err)
 		}
@@ -164,7 +165,7 @@ func TestAlbumWithoutReleaseGroupMatchReturnsNothing(t *testing.T) {
 
 func TestHTTPErrorIsAnError(t *testing.T) {
 	f := &fake{t: t, rules: []rule{{"haswbstatement", 500, ""}}}
-	if _, err := (Client{Get: f.get, Languages: []string{"it"}}).ArtistArticle(beatles); err == nil || errors.Is(err, errRetryLater) {
+	if _, err := (Client{Get: f.get, Languages: []string{"it"}}).ArtistArticle(beatles, ""); err == nil || errors.Is(err, errRetryLater) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -175,8 +176,28 @@ func TestPageURLEscapesTitle(t *testing.T) {
 		{"wbgetentities", 200, links("Q9", map[string]string{"itwiki": "AC/DC"})},
 		{"it.wikipedia.org", 200, extract("Gruppo.")},
 	}}
-	a, _ := Client{Get: f.get, Languages: []string{"it"}}.ArtistArticle(beatles)
+	a, _ := Client{Get: f.get, Languages: []string{"it"}}.ArtistArticle(beatles, "")
 	if a == nil || a.URL != "https://it.wikipedia.org/wiki/AC%2FDC" {
 		t.Fatalf("got %+v", a)
+	}
+}
+
+func TestMusicBrainzBusyIsAPlainErrorNotAParking(t *testing.T) {
+	f := &fake{t: t, rules: []rule{
+		{"P5813%3D", 200, search()},
+		{"musicbrainz.org", 503, ""},
+	}}
+	_, err := Client{Get: f.get, Languages: []string{"it"}}.AlbumArticle(abbeyRel, "", "")
+	if !errors.Is(err, errBusy) || strings.Contains(err.Error(), "retry_later") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDeadlineStopsBeforeTheNextRequest(t *testing.T) {
+	now := time.Date(2026, 12, 19, 2, 0, 0, 0, time.UTC)
+	f := &fake{t: t, rules: []rule{{"haswbstatement", 200, search("Q1")}}}
+	c := Client{Get: f.get, Languages: []string{"it"}, Deadline: now, Now: func() time.Time { return now }}
+	if _, err := c.ArtistArticle(beatles, ""); !errors.Is(err, errDeadline) || len(f.calls) != 0 {
+		t.Fatalf("got %v after %d calls", err, len(f.calls))
 	}
 }

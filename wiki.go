@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Fetcher performs one HTTP GET and returns status code and body. The plugin
@@ -15,8 +16,17 @@ import (
 type Fetcher func(rawURL string) (int, []byte, error)
 
 // errRetryLater carries the token Navidrome parses to park the agent for a
-// while instead of counting a throttled upstream as "no data".
+// while instead of counting a throttled upstream as "no data". Only for
+// Wikimedia: parking stops the whole agent, biographies included.
 var errRetryLater = errors.New("agent(retry_later:600)")
+
+// errBusy is a MusicBrainz 503/429: a plain error, so the next agent answers
+// and only this album is retried, without parking the agent.
+var errBusy = errors.New("musicbrainz busy")
+
+// errDeadline ends a round before Navidrome's 15 s refresh timeout, so the
+// next agents still get their turn.
+var errDeadline = errors.New("wikipedia-it time budget exhausted")
 
 const (
 	wikidataAPI    = "https://www.wikidata.org/w/api.php"
@@ -44,6 +54,9 @@ type Article struct {
 type Client struct {
 	Get       Fetcher
 	Languages []string
+	// Deadline, when set, is checked before every request.
+	Deadline time.Time
+	Now      func() time.Time
 }
 
 func validMBID(mbid string) bool {
@@ -51,11 +64,17 @@ func validMBID(mbid string) bool {
 }
 
 func (c Client) getJSON(rawURL string, target any) error {
+	if !c.Deadline.IsZero() && c.Now != nil && !c.Now().Before(c.Deadline) {
+		return errDeadline
+	}
 	status, body, err := c.Get(rawURL)
 	if err != nil {
 		return err
 	}
 	if status == 429 || status == 503 {
+		if strings.HasPrefix(rawURL, musicbrainzAPI) {
+			return errBusy
+		}
 		return errRetryLater
 	}
 	if status != 200 {
@@ -171,9 +190,18 @@ func (c Client) articleForItem(qid string) (*Article, error) {
 	return nil, nil
 }
 
-// ArtistArticle finds the article of an artist by its MusicBrainz ID.
-func (c Client) ArtistArticle(mbid string) (*Article, error) {
+// ArtistArticle finds the article of an artist by its MusicBrainz ID or,
+// without one, by name. A name-derived MBID stays inside this plugin: it is
+// never handed to Navidrome, so a wrong match cannot reach other agents.
+func (c Client) ArtistArticle(mbid, name string) (*Article, error) {
 	mbid = strings.ToLower(strings.TrimSpace(mbid))
+	if mbid == "" {
+		found, err := c.ArtistMBIDByName(name)
+		if err != nil {
+			return nil, err
+		}
+		mbid = found
+	}
 	if !validMBID(mbid) || mbid == variousArtistsMBID {
 		return nil, nil
 	}

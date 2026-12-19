@@ -7,24 +7,43 @@ import (
 	"testing"
 )
 
-const (
-	nirvanaUS = "5b11f4ce-a62d-471e-81fc-a69a8278c7da"
-	nirvanaUK = "9282c8b4-ca0b-4c6b-b7e3-4f7762dfc4d6"
-	metallica = "65f4f0c5-ef9e-490c-aee3-909e7ae6b2ab"
-	puppetsRG = "3d00fb45-f8ab-3436-a8a1-b4bfc4d66913"
-)
+const metallica = "65f4f0c5-ef9e-490c-aee3-909e7ae6b2ab"
 
-func artists(entries ...string) string {
-	return `{"artists":[` + strings.Join(entries, ",") + `]}`
+// labelsBody builds a wbgetentities answer: item -> language -> label.
+func labelsBody(items map[string]map[string]string) string {
+	var ents []string
+	for id, ls := range items {
+		var parts []string
+		for lang, v := range ls {
+			parts = append(parts, `"`+lang+`":{"value":"`+v+`"}`)
+		}
+		ents = append(ents, `"`+id+`":{"labels":{`+strings.Join(parts, ",")+`}}`)
+	}
+	return `{"entities":{` + strings.Join(ents, ",") + `}}`
 }
 
-func artist(id, name string, score int) string {
-	return `{"id":"` + id + `","name":"` + name + `","score":` + strconv.Itoa(score) + `}`
+func stringClaims(prop string, values ...string) string {
+	var parts []string
+	for _, v := range values {
+		parts = append(parts, `{"mainsnak":{"datavalue":{"value":"`+v+`"}}}`)
+	}
+	return `{"claims":{"` + prop + `":[` + strings.Join(parts, ",") + `]}}`
 }
 
-func TestArtistByNameSingleExactMatch(t *testing.T) {
+func itemClaims(prop string, qids ...string) string {
+	var parts []string
+	for _, q := range qids {
+		parts = append(parts, `{"mainsnak":{"datavalue":{"value":{"entity-type":"item","id":"`+q+`"}}}}`)
+	}
+	return `{"claims":{"` + prop + `":[` + strings.Join(parts, ",") + `]}}`
+}
+
+func TestArtistByNameUniqueLabel(t *testing.T) {
 	f := &fake{t: t, rules: []rule{
-		{"musicbrainz.org/ws/2/artist", 200, artists(artist(strings.ToUpper(metallica), "Metallica", 100), artist(nirvanaUK, "Metallicats", 80))},
+		{"haswbstatement%3AP434+%22METALLICA%22", 200, search("Q15920", "Q99")},
+		{"props=labels", 200, labelsBody(map[string]map[string]string{
+			"Q15920": {"mul": "Metallica"}, "Q99": {"en": "Metallica tribute band"}})},
+		{"wbgetclaims&entity=Q15920&format=json&property=P434", 200, stringClaims("P434", strings.ToUpper(metallica))},
 	}}
 	got, err := Client{Get: f.get}.ArtistMBIDByName("  METALLICA ")
 	if err != nil || got != metallica {
@@ -32,37 +51,30 @@ func TestArtistByNameSingleExactMatch(t *testing.T) {
 	}
 }
 
-func TestArtistByNameNamesakesResolvedOnlyByUniqueWikidataItem(t *testing.T) {
+func TestArtistByNameNamesakesAreAMiss(t *testing.T) {
 	f := &fake{t: t, rules: []rule{
-		{"musicbrainz.org/ws/2/artist", 200, artists(artist(nirvanaUS, "Nirvana", 100), artist(nirvanaUK, "Nirvana", 100))},
-		{"P434%3D" + nirvanaUS + "%7CP434", 200, search("Q11649")},
-		{"P434%3D" + nirvanaUS, 200, search("Q11649")},
-	}}
-	got, err := Client{Get: f.get}.ArtistMBIDByName("Nirvana")
-	if err != nil || got != nirvanaUS {
-		t.Fatalf("got %q, %v", got, err)
-	}
-}
-
-func TestArtistByNameNamesakesBothOnWikidataIsAMiss(t *testing.T) {
-	f := &fake{t: t, rules: []rule{
-		{"musicbrainz.org/ws/2/artist", 200, artists(artist(nirvanaUS, "Nirvana", 100), artist(nirvanaUK, "Nirvana", 100))},
-		{"haswbstatement", 200, search("Q11649", "Q1189")},
+		{"list=search", 200, search("Q11649", "Q1855965")},
+		{"props=labels", 200, labelsBody(map[string]map[string]string{
+			"Q11649": {"en": "Nirvana"}, "Q1855965": {"it": "Nirvana"}})},
 	}}
 	if got, err := (Client{Get: f.get}).ArtistMBIDByName("Nirvana"); got != "" || err != nil {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
 
-func TestArtistByNameRequiresExactNameAndFullScore(t *testing.T) {
-	for name, body := range map[string]string{
-		"different name": artists(artist(metallica, "Metallica Tribute", 100)),
-		"low score":      artists(artist(metallica, "Metallica", 95)),
-		"various":        artists(artist(variousArtistsMBID, "Metallica", 100)),
-		"none":           artists(),
+func TestArtistByNameRejectsUnclearMBIDs(t *testing.T) {
+	for name, claims := range map[string]string{
+		"two mbids": stringClaims("P434", metallica, "5b11f4ce-a62d-471e-81fc-a69a8278c7da"),
+		"no mbid":   stringClaims("P434"),
+		"garbage":   stringClaims("P434", "not-an-id"),
+		"various":   stringClaims("P434", variousArtistsMBID),
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := &fake{t: t, rules: []rule{{"musicbrainz.org", 200, body}}}
+			f := &fake{t: t, rules: []rule{
+				{"list=search", 200, search("Q1")},
+				{"props=labels", 200, labelsBody(map[string]map[string]string{"Q1": {"en": "Metallica"}})},
+				{"wbgetclaims", 200, claims},
+			}}
 			if got, err := (Client{Get: f.get}).ArtistMBIDByName("Metallica"); got != "" || err != nil {
 				t.Fatalf("got %q, %v", got, err)
 			}
@@ -70,44 +82,66 @@ func TestArtistByNameRequiresExactNameAndFullScore(t *testing.T) {
 	}
 }
 
-func TestArtistByNameQuotesTheName(t *testing.T) {
-	f := &fake{t: t, rules: []rule{{"musicbrainz.org", 200, artists()}}}
-	_, _ = Client{Get: f.get}.ArtistMBIDByName(`AC/DC "x" \ OR artist:*`)
-	if !strings.Contains(f.calls[0], "query=artist%3A%22AC%2FDC+%5C%22x%5C%22+%5C%5C+OR+artist%3A%2A%22") {
-		t.Fatalf("query not quoted: %s", f.calls[0])
+func TestArtistByNameOnlyExactLabels(t *testing.T) {
+	f := &fake{t: t, rules: []rule{
+		{"list=search", 200, search("Q1")},
+		{"props=labels", 200, labelsBody(map[string]map[string]string{"Q1": {"en": "Metallica Tribute", "de": "Metallica"}})},
+	}}
+	if got, err := (Client{Get: f.get}).ArtistMBIDByName("Metallica"); got != "" || err != nil || len(f.calls) != 2 {
+		t.Fatalf("got %q, %v after %d calls", got, err, len(f.calls))
 	}
 }
 
-func rgs(entries ...string) string {
-	return `{"release-groups":[` + strings.Join(entries, ",") + `]}`
+func TestSearchPhraseCannotBeEscaped(t *testing.T) {
+	f := &fake{t: t, rules: []rule{{"list=search", 200, search()}}}
+	_, _ = Client{Get: f.get}.ArtistMBIDByName(`AC/DC" OR haswbstatement:P31=Q5 \`)
+	if !strings.Contains(f.calls[0], "srsearch=haswbstatement%3AP434+%22AC%2FDC++OR+haswbstatement%3AP31%3DQ5%22") {
+		t.Fatalf("phrase not neutralised: %s", f.calls[0])
+	}
+	f = &fake{t: t}
+	if got, err := (Client{Get: f.get}).ArtistMBIDByName(`" \`); got != "" || err != nil || len(f.calls) != 0 {
+		t.Fatalf("empty phrase searched: %q %v %d", got, err, len(f.calls))
+	}
 }
 
-func rg(id, title, credited string) string {
-	return `{"id":"` + id + `","title":"` + title + `","artist-credit":[{"name":"` + credited + `","artist":{"name":"` + credited + `"}}]}`
-}
-
-func TestAlbumByNameStripsEditionAndMatchesArtist(t *testing.T) {
+func TestAlbumByNameStripsEditionAndChecksPerformer(t *testing.T) {
 	f := &fake{t: t, rules: []rule{
-		{"musicbrainz.org/ws/2/release-group", 200, rgs(rg(puppetsRG, "Master of Puppets", "Metallica"), rg(nirvanaUK, "Master of Puppets", "Apocalyptica"))},
-		{"P436%3D" + puppetsRG, 200, search("Q264989")},
-		{"wbgetentities", 200, links("Q264989", map[string]string{"itwiki": "Master of Puppets"})},
+		{"haswbstatement%3AP436+%22master+of+puppets%22", 200, search("Q2", "Q3")},
+		{"ids=Q2%7CQ3", 200, labelsBody(map[string]map[string]string{
+			"Q2": {"en": "Master of Puppets"}, "Q3": {"en": "Master of Puppets"}})},
+		{"entity=Q2&", 200, itemClaims("P175", "Q15920")},
+		{"entity=Q3&", 200, itemClaims("P175", "Q77")},
+		{"ids=Q15920&", 200, labelsBody(map[string]map[string]string{"Q15920": {"mul": "Metallica"}})},
+		{"ids=Q77&", 200, labelsBody(map[string]map[string]string{"Q77": {"en": "Apocalyptica"}})},
+		{"ids=Q2&", 200, links("Q2", map[string]string{"itwiki": "Master of Puppets"})},
 		{"it.wikipedia.org", 200, extract("Master of Puppets è il terzo album dei Metallica.")},
 	}}
 	a, err := Client{Get: f.get, Languages: []string{"it"}}.AlbumArticle("", "Master Of Puppets (Remastered) [Deluxe Box Set]", "Metallica")
 	if err != nil || a == nil || a.Title != "Master of Puppets" {
 		t.Fatalf("got %+v, %v", a, err)
 	}
-	if !strings.Contains(f.calls[0], "releasegroup%3A%22master+of+puppets%22") {
-		t.Fatalf("searched the edition title: %s", f.calls[0])
+}
+
+func TestAlbumByNameTwoAlbumsBySameArtistIsAMiss(t *testing.T) {
+	f := &fake{t: t, rules: []rule{
+		{"list=search", 200, search("Q2", "Q3")},
+		{"ids=Q2%7CQ3", 200, labelsBody(map[string]map[string]string{"Q2": {"en": "Live"}, "Q3": {"en": "Live"}})},
+		{"wbgetclaims", 200, itemClaims("P175", "Q15920")},
+		{"ids=Q15920", 200, labelsBody(map[string]map[string]string{"Q15920": {"en": "Metallica"}})},
+	}}
+	if a, err := (Client{Get: f.get, Languages: []string{"it"}}).AlbumArticle("", "Live", "Metallica"); a != nil || err != nil {
+		t.Fatalf("got %+v, %v", a, err)
 	}
 }
 
-func TestAlbumByNameWrongArtistOrTitleIsAMiss(t *testing.T) {
+func TestAlbumByNameWithoutPerformerIsAMiss(t *testing.T) {
 	f := &fake{t: t, rules: []rule{
-		{"musicbrainz.org", 200, rgs(rg(puppetsRG, "Master of Puppets", "Apocalyptica"), rg(nirvanaUK, "Master of Puppets Live", "Metallica"))},
+		{"list=search", 200, search("Q2")},
+		{"props=labels", 200, labelsBody(map[string]map[string]string{"Q2": {"en": "Abbey Road"}})},
+		{"wbgetclaims", 200, itemClaims("P175")},
 	}}
-	if a, err := (Client{Get: f.get, Languages: []string{"it"}}).AlbumArticle("", "Master of Puppets", "Metallica"); a != nil || err != nil || len(f.calls) != 1 {
-		t.Fatalf("got %+v, %v after %d calls", a, err, len(f.calls))
+	if a, err := (Client{Get: f.get, Languages: []string{"it"}}).AlbumArticle("", "Abbey Road", "The Beatles"); a != nil || err != nil {
+		t.Fatalf("got %+v, %v", a, err)
 	}
 }
 
@@ -124,11 +158,51 @@ func TestAlbumTitles(t *testing.T) {
 		"Abbey Road (Remastered 2009)":      {"abbey road (remastered 2009)", "abbey road"},
 		"(What's the Story) Morning Glory?": {"(what's the story) morning glory?"},
 		"Help! [Deluxe] (Super Deluxe)":     {"help! [deluxe] (super deluxe)", "help!"},
+		"Blackout (Live)":                   {"blackout (live)"},
+		"Greatest Hits (Vol. 2)":            {"greatest hits (vol. 2)"},
+		"Mina (Live) [Remastered]":          {"mina (live) [remastered]", "mina (live)"},
 		"Don’t  Look Back":                  {"don't look back"},
 	}
 	for in, want := range cases {
 		if got := albumTitles(in); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: got %v want %v", in, got, want)
 		}
+	}
+}
+
+func TestFullPageOfHitsIsAmbiguous(t *testing.T) {
+	var many []string
+	for i := 0; i < searchLimit; i++ {
+		many = append(many, "Q"+strconv.Itoa(i+1))
+	}
+	f := &fake{t: t, rules: []rule{{"list=search", 200, search(many...)}}}
+	if got, err := (Client{Get: f.get}).ArtistMBIDByName("Ghost"); got != "" || err != nil || len(f.calls) != 1 {
+		t.Fatalf("got %q, %v after %d calls", got, err, len(f.calls))
+	}
+}
+
+func TestTooManyTitleMatchesIsAMiss(t *testing.T) {
+	f := &fake{t: t, rules: []rule{
+		{"list=search", 200, search("Q1", "Q2", "Q3", "Q4")},
+		{"props=labels", 200, labelsBody(map[string]map[string]string{
+			"Q1": {"en": "Live"}, "Q2": {"en": "Live"}, "Q3": {"en": "Live"}, "Q4": {"en": "Live"}})},
+	}}
+	if a, err := (Client{Get: f.get}).AlbumArticle("", "Live", "Metallica"); a != nil || err != nil || len(f.calls) != 2 {
+		t.Fatalf("got %+v, %v after %d calls", a, err, len(f.calls))
+	}
+}
+
+func TestArtistArticleByNameWhenNoMBID(t *testing.T) {
+	f := &fake{t: t, rules: []rule{
+		{"list=search", 200, search("Q15920")},
+		{"props=labels", 200, labelsBody(map[string]map[string]string{"Q15920": {"mul": "Metallica"}})},
+		{"wbgetclaims", 200, stringClaims("P434", metallica)},
+		{"haswbstatement%3AP434%3D" + metallica, 200, search("Q15920")},
+		{"props=sitelinks", 200, links("Q15920", map[string]string{"itwiki": "Metallica"})},
+		{"it.wikipedia.org", 200, extract("I Metallica sono un gruppo musicale statunitense.")},
+	}}
+	a, err := Client{Get: f.get, Languages: []string{"it"}}.ArtistArticle("", "Metallica")
+	if err != nil || a == nil || a.Title != "Metallica" {
+		t.Fatalf("got %+v, %v", a, err)
 	}
 }

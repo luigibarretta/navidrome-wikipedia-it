@@ -1,11 +1,14 @@
 // Navidrome metadata agent: artist biographies and album descriptions from
 // Wikipedia, Italian first with English as fallback, resolved through the
-// MusicBrainz identifiers on Wikidata. Pages are never matched by name.
+// MusicBrainz identifiers on Wikidata; without an identifier, by an exact and
+// unique label match on Wikidata (see names.go).
 //
 // Build: tinygo build -o plugin.wasm -target wasip1 -buildmode=c-shared .
 package main
 
 import (
+	"time"
+
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
 	"github.com/navidrome/navidrome/plugins/pdk/go/metadata"
 	"github.com/navidrome/navidrome/plugins/pdk/go/pdk"
@@ -14,6 +17,10 @@ import (
 // Wikimedia asks automated clients for a descriptive User-Agent.
 const userAgent = "navidrome-wikipedia-it/0.1 (self-hosted Navidrome metadata plugin)"
 
+// budget keeps one call well inside Navidrome's 15 s refresh timeout, which
+// also covers the agents after this one.
+const budget = 8 * time.Second
+
 type plugin struct{}
 
 func init() {
@@ -21,7 +28,6 @@ func init() {
 }
 
 var (
-	_ metadata.ArtistMBIDProvider      = (*plugin)(nil)
 	_ metadata.ArtistURLProvider       = (*plugin)(nil)
 	_ metadata.ArtistBiographyProvider = (*plugin)(nil)
 	_ metadata.AlbumInfoProvider       = (*plugin)(nil)
@@ -32,7 +38,7 @@ func hostGet(rawURL string) (int, []byte, error) {
 		Method:    "GET",
 		URL:       rawURL,
 		Headers:   map[string]string{"Accept": "application/json", "User-Agent": userAgent},
-		TimeoutMs: 4000,
+		TimeoutMs: 2500,
 	})
 	if err != nil {
 		return 0, nil, err
@@ -42,21 +48,11 @@ func hostGet(rawURL string) (int, []byte, error) {
 
 func client() Client {
 	raw, _ := pdk.GetConfig("languages")
-	return Client{Get: hostGet, Languages: Languages(raw)}
-}
-
-// GetArtistMBID lets Navidrome pass an MBID to the biography and URL calls
-// (and to the other agents) for artists whose files carry no MusicBrainz tag.
-func (*plugin) GetArtistMBID(in metadata.ArtistMBIDRequest) (*metadata.ArtistMBIDResponse, error) {
-	mbid, err := client().ArtistMBIDByName(in.Name)
-	if err != nil || mbid == "" {
-		return nil, err
-	}
-	return &metadata.ArtistMBIDResponse{MBID: mbid}, nil
+	return Client{Get: hostGet, Languages: Languages(raw), Now: time.Now, Deadline: time.Now().Add(budget)}
 }
 
 func (*plugin) GetArtistURL(in metadata.ArtistRequest) (*metadata.ArtistURLResponse, error) {
-	a, err := client().ArtistArticle(in.MBID)
+	a, err := client().ArtistArticle(in.MBID, in.Name)
 	if err != nil || a == nil {
 		return nil, err
 	}
@@ -65,7 +61,7 @@ func (*plugin) GetArtistURL(in metadata.ArtistRequest) (*metadata.ArtistURLRespo
 
 func (*plugin) GetArtistBiography(in metadata.ArtistRequest) (*metadata.ArtistBiographyResponse, error) {
 	bio := ""
-	a, err := client().ArtistArticle(in.MBID)
+	a, err := client().ArtistArticle(in.MBID, in.Name)
 	if err == nil {
 		bio = Format(a)
 	}
