@@ -226,6 +226,14 @@ func (c Client) ArtistArticle(mbid, name string) (*Article, error) {
 	if err != nil || qid == "" {
 		return nil, err
 	}
+	if collabParts(name) != nil {
+		// Joined credits ("Nas & Blxst") often carry the first artist's
+		// MBID: the item must bear the whole name, as label or alias.
+		ok, err := c.itemNamed(qid, name)
+		if err != nil || !ok {
+			return nil, err
+		}
+	}
 	return c.articleForItem(qid)
 }
 

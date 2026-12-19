@@ -1,7 +1,7 @@
 {
   "name": "Wikipedia (italiano)",
   "author": "Luigi Barretta",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Artist biographies and album descriptions from Wikipedia, Italian first, matched by MusicBrainz ID through Wikidata, or by an exact and unique Wikidata label confirmed by a second fact",
   "website": "https://www.wikidata.org/wiki/Property:P434",
   "config": {
@@ -26,7 +26,7 @@
       ]
     },
     "subsonicapi": {
-      "reason": "Read an artist's album titles (getArtist) to confirm a match by name"
+      "reason": "Read an artist's album titles (getArtist) to confirm a match by name, and find library artists (search3) to recognise a collaboration"
     },
     "users": {
       "reason": "The Subsonic API call runs as the first user granted to the plugin; grant one user, read access is enough"

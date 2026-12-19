@@ -19,7 +19,7 @@ import (
 
 // Wikimedia and MusicBrainz ask automated clients for a User-Agent with a
 // contact; without one Wikimedia allows only 10 requests per minute.
-const userAgent = "navidrome-wikipedia-it-bot/0.2 (https://github.com/luigibarretta/navidrome-wikipedia-it)"
+const userAgent = "navidrome-wikipedia-it-bot/0.3 (https://github.com/luigibarretta/navidrome-wikipedia-it)"
 
 // budget bounds one call. Navidrome gives the whole artist refresh 15 s, two
 // calls at a time (biography and URL each run their own lookup, then
@@ -68,22 +68,58 @@ func artistClient(artistID string) Client {
 	return c
 }
 
-func libraryAlbums(artistID string) ([]string, error) {
+// subsonic calls Navidrome's Subsonic API as the first granted user.
+func subsonic(method string, q url.Values, target any) error {
 	users, err := host.UsersGetUsers()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(users) == 0 {
-		return nil, errors.New("no Navidrome user granted to the plugin")
+		return errors.New("no Navidrome user granted to the plugin")
 	}
-	q := url.Values{}
-	q.Set("id", artistID)
 	q.Set("u", users[0].UserName)
 	q.Set("f", "json")
-	raw, err := host.SubsonicAPICall("getArtist?" + q.Encode())
+	raw, err := host.SubsonicAPICall(method + "?" + q.Encode())
 	if err != nil {
-		return nil, err
+		return err
 	}
+	return json.Unmarshal([]byte(raw), target)
+}
+
+// libraryArtist tells whether name is exactly the name of a library artist.
+func libraryArtist(name string) (bool, error) {
+	q := url.Values{}
+	q.Set("query", name)
+	q.Set("artistCount", "20")
+	q.Set("albumCount", "0")
+	q.Set("songCount", "0")
+	var res struct {
+		Response struct {
+			Status string `json:"status"`
+			Result struct {
+				Artist []struct {
+					Name string `json:"name"`
+				} `json:"artist"`
+			} `json:"searchResult3"`
+		} `json:"subsonic-response"`
+	}
+	if err := subsonic("search3", q, &res); err != nil {
+		return false, err
+	}
+	if res.Response.Status != "ok" {
+		return false, errors.New("search3: status " + res.Response.Status)
+	}
+	for _, a := range res.Response.Result.Artist {
+		if normalize(a.Name) == normalize(name) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func libraryAlbums(artistID string) ([]string, error) {
+	q := url.Values{}
+	q.Set("id", artistID)
 	var res struct {
 		Response struct {
 			Status string `json:"status"`
@@ -94,7 +130,7 @@ func libraryAlbums(artistID string) ([]string, error) {
 			} `json:"artist"`
 		} `json:"subsonic-response"`
 	}
-	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+	if err := subsonic("getArtist", q, &res); err != nil {
 		return nil, err
 	}
 	if res.Response.Status != "ok" {
@@ -116,13 +152,21 @@ func (*plugin) GetArtistURL(in metadata.ArtistRequest) (*metadata.ArtistURLRespo
 }
 
 func (*plugin) GetArtistBiography(in metadata.ArtistRequest) (*metadata.ArtistBiographyResponse, error) {
-	bio := ""
-	a, err := artistClient(in.ID).ArtistArticle(in.MBID, in.Name)
-	if err == nil {
-		bio = Format(a)
-	}
-	if err != nil || bio == "" {
+	c := artistClient(in.ID)
+	a, err := c.ArtistArticle(in.MBID, in.Name)
+	if err != nil {
 		return nil, err
+	}
+	bio := Format(a)
+	if bio == "" {
+		// No page for the whole name: a collaboration of library artists
+		// gets a true line rather than another act's biography.
+		if bio, err = CollabBiography(in.Name, c.Languages, libraryArtist); err != nil {
+			return nil, err
+		}
+	}
+	if bio == "" {
+		return nil, nil
 	}
 	return &metadata.ArtistBiographyResponse{Biography: bio}, nil
 }

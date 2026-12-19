@@ -138,6 +138,42 @@ func (c Client) labels(qids []string) (map[string][]string, error) {
 	return out, nil
 }
 
+// itemNamed tells whether the item has name as a label or alias in
+// labelLanguages.
+func (c Client) itemNamed(qid, name string) (bool, error) {
+	q := url.Values{}
+	q.Set("action", "wbgetentities")
+	q.Set("ids", qid)
+	q.Set("props", "labels|aliases")
+	q.Set("languages", strings.Join(labelLanguages, "|"))
+	q.Set("format", "json")
+	type text struct {
+		Value string `json:"value"`
+	}
+	var res struct {
+		Entities map[string]struct {
+			Labels  map[string]text   `json:"labels"`
+			Aliases map[string][]text `json:"aliases"`
+		} `json:"entities"`
+	}
+	if err := c.getJSON(wikidataAPI+"?"+q.Encode(), &res); err != nil {
+		return false, err
+	}
+	want := normalize(name)
+	for _, lang := range labelLanguages {
+		e := res.Entities[qid]
+		if l, ok := e.Labels[lang]; ok && normalize(l.Value) == want {
+			return true, nil
+		}
+		for _, a := range e.Aliases[lang] {
+			if normalize(a.Value) == want {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // claimValues returns the string or item-id values of one property.
 func (c Client) claimValues(qid, prop string) ([]string, error) {
 	q := url.Values{}
