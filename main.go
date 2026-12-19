@@ -1,12 +1,15 @@
 // Navidrome metadata agent: artist biographies and album descriptions from
 // Wikipedia, Italian first with English as fallback, resolved through the
 // MusicBrainz identifiers on Wikidata; without an identifier, by an exact and
-// unique label match on Wikidata (see names.go).
+// unique label match on Wikidata confirmed by a second fact (see names.go).
 //
 // Build: tinygo build -o plugin.wasm -target wasip1 -buildmode=c-shared .
 package main
 
 import (
+	"encoding/json"
+	"errors"
+	"net/url"
 	"time"
 
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
@@ -16,11 +19,12 @@ import (
 
 // Wikimedia and MusicBrainz ask automated clients for a User-Agent with a
 // contact; without one Wikimedia allows only 10 requests per minute.
-const userAgent = "navidrome-wikipedia-it-bot/0.1 (https://github.com/luigibarretta/navidrome-wikipedia-it)"
+const userAgent = "navidrome-wikipedia-it-bot/0.2 (https://github.com/luigibarretta/navidrome-wikipedia-it)"
 
-// budget keeps one call well inside Navidrome's 15 s refresh timeout, which
-// also covers the agents after this one.
-const budget = 8 * time.Second
+// budget bounds one call. Navidrome gives the whole artist refresh 15 s, two
+// calls at a time (biography and URL each run their own lookup, then
+// images and similar artists), so one call must leave room for the rest.
+const budget = 6 * time.Second
 
 type plugin struct{}
 
@@ -52,8 +56,59 @@ func client() Client {
 	return Client{Get: hostGet, Languages: Languages(raw), Now: time.Now, Deadline: time.Now().Add(budget)}
 }
 
+// artistClient adds the artist's library albums, read through Navidrome's
+// Subsonic API as the first user the plugin was granted (manifest
+// permissions "subsonicapi" and "users"). Without a granted user the
+// lookup by name is off.
+func artistClient(artistID string) Client {
+	c := client()
+	if artistID != "" {
+		c.Albums = func() ([]string, error) { return libraryAlbums(artistID) }
+	}
+	return c
+}
+
+func libraryAlbums(artistID string) ([]string, error) {
+	users, err := host.UsersGetUsers()
+	if err != nil {
+		return nil, err
+	}
+	if len(users) == 0 {
+		return nil, errors.New("no Navidrome user granted to the plugin")
+	}
+	q := url.Values{}
+	q.Set("id", artistID)
+	q.Set("u", users[0].UserName)
+	q.Set("f", "json")
+	raw, err := host.SubsonicAPICall("getArtist?" + q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Response struct {
+			Status string `json:"status"`
+			Artist struct {
+				Album []struct {
+					Name string `json:"name"`
+				} `json:"album"`
+			} `json:"artist"`
+		} `json:"subsonic-response"`
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		return nil, err
+	}
+	if res.Response.Status != "ok" {
+		return nil, errors.New("getArtist: status " + res.Response.Status)
+	}
+	var out []string
+	for _, a := range res.Response.Artist.Album {
+		out = append(out, a.Name)
+	}
+	return out, nil
+}
+
 func (*plugin) GetArtistURL(in metadata.ArtistRequest) (*metadata.ArtistURLResponse, error) {
-	a, err := client().ArtistArticle(in.MBID, in.Name)
+	a, err := artistClient(in.ID).ArtistArticle(in.MBID, in.Name)
 	if err != nil || a == nil {
 		return nil, err
 	}
@@ -62,7 +117,7 @@ func (*plugin) GetArtistURL(in metadata.ArtistRequest) (*metadata.ArtistURLRespo
 
 func (*plugin) GetArtistBiography(in metadata.ArtistRequest) (*metadata.ArtistBiographyResponse, error) {
 	bio := ""
-	a, err := client().ArtistArticle(in.MBID, in.Name)
+	a, err := artistClient(in.ID).ArtistArticle(in.MBID, in.Name)
 	if err == nil {
 		bio = Format(a)
 	}

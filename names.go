@@ -2,17 +2,18 @@ package main
 
 import (
 	"net/url"
-	"strconv"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 // Most files in a library may carry no MusicBrainz tags, so Navidrome has no
 // MBID to pass. These lookups find the entity by name on Wikidata, among the
 // items that carry a MusicBrainz identifier, conservatively: the name must
-// equal an Italian, English or multilingual label, an album must also be
-// performed by an item labelled as the album artist, and exactly one item
-// may qualify. Anything else is a miss.
+// equal an Italian, English or multilingual label, exactly one item may
+// qualify, and a second fact must agree: an artist must perform an album
+// that is in the library, an album must be performed by an item labelled as
+// the album artist. Anything else is a miss.
 //
 // Wikidata rather than the MusicBrainz search: the MusicBrainz web service
 // answers 503 "busy" to a large share of requests from this network.
@@ -30,10 +31,11 @@ var labelLanguages = []string{"it", "en", "mul"}
 var (
 	spaces        = regexp.MustCompile(`\s+`)
 	trailingGroup = regexp.MustCompile(`\s*[\(\[]([^\(\)\[\]]*)[\)\]]\s*$`)
-	// Only these words mark a bracket as an edition of the same album;
-	// "(Live)", "(Vol. 2)" or "(Remixes)" name a different release.
-	editionWords = regexp.MustCompile(`(?i)\b(remaster(ed)?|deluxe|expanded|anniversary|edition|bonus|mono|stereo|version|reissue|special|collector'?s|super|legacy|edizione|rimasterizzat[oa])\b`)
-	apostrophes   = strings.NewReplacer("’", "'", "‘", "'", "`", "'", "´", "'", "“", `"`, "”", `"`, "‐", "-", "–", "-", "—", "-")
+	// Only these phrases mark a bracket as an edition of the same album;
+	// "(Live)", "(Live Version)", "(Taylor's Version)", "(Vol. 2)" or
+	// "(Remixes)" name a different recording or release.
+	editionWords = regexp.MustCompile(`(?i)^\s*((\d{4}\s+)?(digital(ly)?\s+)?remaster(ed)?(\s+(\d{4}|version|edition))?|(super\s+)?deluxe(\s+(edition|version|box(\s+set)?))?|(expanded|anniversary|special|collector'?s|legacy|limited|bonus(\s+tracks?)?|\d+(th|st|nd|rd)\s+anniversary)(\s+edition)?|mono|stereo|reissue|edizione\s+(deluxe|speciale|rimasterizzata|limitata)|rimasterizzat[oa](\s+\d{4})?)\s*$`)
+	apostrophes  = strings.NewReplacer("’", "'", "‘", "'", "`", "'", "´", "'", "“", `"`, "”", `"`, "‐", "-", "–", "-", "—", "-")
 	// Characters that could end the search phrase or act as an operator.
 	searchUnsafe = strings.NewReplacer(`"`, " ", `\`, " ")
 )
@@ -68,10 +70,16 @@ func (c Client) searchItems(prop, text string) ([]string, error) {
 	if text == "" {
 		return nil, nil
 	}
+	return c.search("haswbstatement:"+prop+` "`+text+`"`, true)
+}
+
+// search runs a CirrusSearch query on Wikidata. With fullIsMiss, a page full
+// of hits returns none: a namesake may have been left out.
+func (c Client) search(query string, fullIsMiss bool) ([]string, error) {
 	q := url.Values{}
 	q.Set("action", "query")
 	q.Set("list", "search")
-	q.Set("srsearch", "haswbstatement:"+prop+` "`+text+`"`)
+	q.Set("srsearch", query)
 	q.Set("srlimit", strconv.Itoa(searchLimit))
 	q.Set("srprop", "")
 	q.Set("format", "json")
@@ -85,7 +93,7 @@ func (c Client) searchItems(prop, text string) ([]string, error) {
 	if err := c.getJSON(wikidataAPI+"?"+q.Encode(), &res); err != nil {
 		return nil, err
 	}
-	if len(res.Query.Search) >= searchLimit {
+	if fullIsMiss && len(res.Query.Search) >= searchLimit {
 		return nil, nil
 	}
 	var ids []string
@@ -181,10 +189,13 @@ func (c Client) labelled(qids []string, wanted []string) ([]string, error) {
 	return out, nil
 }
 
-// ArtistMBIDByName resolves an artist name to a MusicBrainz ID.
+// ArtistMBIDByName resolves an artist name to a MusicBrainz ID. A name alone
+// is not enough, since nearly every musician on Wikidata carries P434: the
+// item must also be the performer of an album whose title is in the
+// library (c.Albums). Without that list there is no lookup by name.
 func (c Client) ArtistMBIDByName(name string) (string, error) {
 	want := normalize(name)
-	if want == "" {
+	if want == "" || c.Albums == nil {
 		return "", nil
 	}
 	found, err := c.searchItems(propArtist, name)
@@ -193,6 +204,10 @@ func (c Client) ArtistMBIDByName(name string) (string, error) {
 	}
 	matches, err := c.labelled(found, []string{want})
 	if err != nil || len(matches) != 1 {
+		return "", err
+	}
+	ok, err := c.performsLibraryAlbum(matches[0])
+	if err != nil || !ok {
 		return "", err
 	}
 	mbids, err := c.claimValues(matches[0], propArtist)
@@ -204,6 +219,25 @@ func (c Client) ArtistMBIDByName(name string) (string, error) {
 		return "", nil
 	}
 	return mbid, nil
+}
+
+// performsLibraryAlbum tells whether one of the release groups performed by
+// the item (P175) has the title of an album of this artist in the library.
+func (c Client) performsLibraryAlbum(qid string) (bool, error) {
+	albums, err := c.Albums()
+	if err != nil || len(albums) == 0 {
+		return false, err
+	}
+	var titles []string
+	for _, a := range albums {
+		titles = append(titles, albumTitles(a)...)
+	}
+	performed, err := c.search("haswbstatement:P175="+qid+" haswbstatement:"+propReleaseGroup, false)
+	if err != nil || len(performed) == 0 {
+		return false, err
+	}
+	named, err := c.labelled(performed, titles)
+	return len(named) > 0, err
 }
 
 // albumItemByName finds the Wikidata item of an album from its title and
@@ -242,12 +276,11 @@ func (c Client) albumItemByName(title, artist string) (string, error) {
 			matches = append(matches, album)
 		}
 	}
-	if len(matches) > 1 {
-		// A single often shares the album's title and performer: Navidrome
-		// albums are never singles or songs, so drop those and retry.
-		if matches, err = c.notSingles(matches); err != nil {
-			return "", err
-		}
+	// A single or song often shares the album's title and performer, and
+	// may be the only item when the album itself lacks P436 or P175: never
+	// describe an album with it. A library single then gets no page.
+	if matches, err = c.notSingles(matches); err != nil {
+		return "", err
 	}
 	if len(matches) != 1 {
 		return "", nil

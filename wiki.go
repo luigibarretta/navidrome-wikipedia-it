@@ -57,6 +57,9 @@ type Client struct {
 	// Deadline, when set, is checked before every request.
 	Deadline time.Time
 	Now      func() time.Time
+	// Albums, when set, lists the library's album titles of the artist being
+	// looked up: the evidence a match by name needs (see ArtistMBIDByName).
+	Albums func() ([]string, error)
 }
 
 func validMBID(mbid string) bool {
@@ -79,6 +82,20 @@ func (c Client) getJSON(rawURL string, target any) error {
 	}
 	if status != 200 {
 		return fmt.Errorf("HTTP %d from %s", status, rawURL)
+	}
+	// The Action API reports some failures with status 200 and an error
+	// object; decoding it as a result would read as "not found".
+	var apiErr struct {
+		Error *struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &apiErr) == nil && apiErr.Error != nil {
+		switch apiErr.Error.Code {
+		case "maxlag", "ratelimited", "readonly":
+			return errRetryLater
+		}
+		return fmt.Errorf("API error %q from %s", apiErr.Error.Code, rawURL)
 	}
 	return json.Unmarshal(body, target)
 }

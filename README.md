@@ -7,12 +7,13 @@ descriptions** from Wikipedia, **Italian first, English as fallback**
 It is a sibling of Navidrome's example plugin
 [`plugins/examples/wikimedia`](https://github.com/navidrome/navidrome/tree/v0.64.2/plugins/examples/wikimedia),
 which only reads the English Wikipedia, covers artists only and falls back to
-matching pages by name. This plugin never picks a page by name alone:
+matching pages by name. This plugin never picks a page by a name alone:
+without an MBID, a second fact must agree.
 
 | Call | How the page is found |
 |---|---|
-| `GetArtistBiography`, `GetArtistURL` | Artist MBID: the only Wikidata item with `P434` = MBID. Without MBID (no MusicBrainz tag in the files): the only Wikidata item that carries `P434` and has the artist name as its it/en/mul label |
-| `GetAlbumInfo` | Release MBID: Wikidata `P5813`, else its MusicBrainz release group and `P436`. Without MBID: the only Wikidata item with `P436`, the album title as label (edition brackets such as "(Remastered)" stripped, "(Live)" kept) and a `P175` performer labelled as the album artist |
+| `GetArtistBiography`, `GetArtistURL` | Artist MBID: the only Wikidata item with `P434` = MBID. Without MBID (no MusicBrainz tag in the files): the only Wikidata item that carries `P434` and has the artist name as its it/en/mul label, and that performs (`P175`) a release group whose title is one of the artist's albums in the library (read through Navidrome's Subsonic API) |
+| `GetAlbumInfo` | Release MBID: Wikidata `P5813`, else its MusicBrainz release group and `P436`. Without MBID: the only Wikidata item with `P436`, the album title as label (edition brackets such as "(Remastered 2009)" or "[Deluxe Edition]" stripped; "(Live)", "(Live Version)", "(Taylor's Version)" kept) and a `P175` performer labelled as the album artist; singles and songs (`P31`) never describe an album, so a library single gets no page |
 
 The page is the item's `itwiki` sitelink, else `enwiki`. A search whose hits
 fill a whole page counts as ambiguous. A name-derived MBID never leaves the
@@ -36,15 +37,23 @@ fall through:
 ND_AGENTS=wikipedia-it,apple-music,deezer,listenbrainz
 ```
 
+## Permissions
+
+`http` for the hosts below; `subsonicapi` and `users` to read an artist's
+album titles (`getArtist`) for the name check. Grant the plugin one user
+(`navidrome plugin edit wikipedia-it --users <name>`); without a granted user
+artists are matched by MBID only.
+
 ## Network
 
 Only `www.wikidata.org`, `*.wikipedia.org` and `musicbrainz.org`, with a
 User-Agent that names this repository as contact (Wikimedia allows 10
-requests per minute without a contact, 200 with one). A Wikimedia 429/503 is
-returned to Navidrome as `agent(retry_later:600)`, which parks the agent
+requests per minute without a contact, 200 with one). A Wikimedia 429/503, or a
+`maxlag`/`ratelimited` error sent with status 200, is returned to Navidrome as `agent(retry_later:600)`, which parks the agent
 instead of caching an empty result; a MusicBrainz 503 is a plain error, so
 the next agent answers. Each request times out at 2.5 s, each call stops
-after 8 s, inside Navidrome's 15 s refresh.
+after 6 s, inside Navidrome's 15 s artist refresh, which also runs the URL,
+image and similar-artist calls.
 
 ## Build and test
 

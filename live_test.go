@@ -30,9 +30,23 @@ func TestLive(t *testing.T) {
 		a, err := c.ArtistArticle(mbid, "")
 		t.Logf("artist %s: %v %+v", mbid, err, short(a))
 	}
-	for _, name := range []string{"Metallica", "Nirvana", "Lisa Hannigan", "Les Génies", "Fabrizio De André", "Mina"} {
-		m, err := c.ArtistMBIDByName(name)
-		t.Logf("mbid %q: %q %v", name, m, err)
+	// Artist name -> library albums; the last one is a namesake test: the
+	// albums are not by the famous artist of that name.
+	for _, x := range []struct {
+		name   string
+		albums []string
+	}{
+		{"Metallica", []string{"Kill 'Em All", "Master Of Puppets (Remastered)"}},
+		{"Lisa Hannigan", []string{"Passenger", "Sea Sew"}},
+		{"Fabrizio De André", []string{"La buona novella"}},
+		{"The Beatles", []string{"Abbey Road (Remastered 2009)"}},
+		{"Deftones", []string{"White Pony"}},
+		{"Metallica", []string{"Songs From The Garage Demo"}},
+	} {
+		named := c
+		named.Albums = library(x.albums...)
+		m, err := named.ArtistMBIDByName(x.name)
+		t.Logf("mbid %q %v: %q %v", x.name, x.albums, m, err)
 	}
 	for _, al := range [][2]string{{"Master Of Puppets (Remastered)", "Metallica"}, {"Anima latina", "Lucio Battisti"}, {"O", "Damien Rice"}, {"Nevermind", "Nirvana"}, {"Kill 'Em All", "Metallica"}, {"Passenger", "Lisa Hannigan"}} {
 		a, err := c.AlbumArticle("", al[0], al[1])
